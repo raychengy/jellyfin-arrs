@@ -1,0 +1,182 @@
+services:
+  # ----------------------------------------
+  # VPN TUNNEL (GLUETUN)
+  # The Gateway for qBit + Arrs
+  # ----------------------------------------
+  gluetun:
+    image: qmcgaw/gluetun
+    container_name: gluetun
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    ports:
+      # qBittorrent Web UI + Traffic
+      - 8080:8080
+      - 6881:6881
+      - 6881:6881/udp
+      # The Arrs Web UIs (Exposed via VPN container)
+      - 8989:8989 # Sonarr
+      - 7878:7878 # Radarr
+      - 9696:9696 # Prowlarr
+      - 6767:6767 # Bazarr
+    # TODO: USER-CONFIG
+    # Change VPN settings in your .env file to match your provider.
+    # See https://gluetun.github.io/gluetun/ for details.
+    environment:
+      - VPN_SERVICE_PROVIDER=${VPN_SERVICE_PROVIDER:-protonvpn}
+      - VPN_TYPE=wireguard
+      - WIREGUARD_PRIVATE_KEY=${WIREGUARD_PRIVATE_KEY}
+      - SERVER_COUNTRIES=${VPN_COUNTRY:-Switzerland}
+      - VPN_PORT_FORWARDING=on # NAT-PMP Enabled
+      - TZ=${TZ:-America/New_York}
+    restart: always
+
+  # ----------------------------------------
+  # SERVICES INSIDE THE VPN (The "Bubble")
+  # ----------------------------------------
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:latest
+    container_name: qbittorrent
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - WEBUI_PORT=8080
+    volumes:
+      - /volume1/data/config/qbittorrent:/config
+      - /volume1/data:/data # Critical for Atomic Moves
+    network_mode: service:gluetun
+    depends_on:
+      - gluetun
+    restart: unless-stopped
+
+  sonarr:
+    image: lscr.io/linuxserver/sonarr:latest
+    container_name: sonarr
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+    volumes:
+      - /volume1/data/config/sonarr:/config
+      - /volume1/data:/data
+    network_mode: service:gluetun
+    depends_on:
+      - gluetun
+    restart: unless-stopped
+
+  radarr:
+    image: lscr.io/linuxserver/radarr:latest
+    container_name: radarr
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+    volumes:
+      - /volume1/data/config/radarr:/config
+      - /volume1/data:/data
+    network_mode: service:gluetun
+    depends_on:
+      - gluetun
+    restart: unless-stopped
+
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:latest
+    container_name: prowlarr
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+    volumes:
+      - /volume1/data/config/prowlarr:/config
+    network_mode: service:gluetun
+    depends_on:
+      - gluetun
+    restart: unless-stopped
+
+  bazarr:
+    image: lscr.io/linuxserver/bazarr:latest
+    container_name: bazarr
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+    volumes:
+      - /volume1/data/config/bazarr:/config
+      - /volume1/data/media:/data/media
+    network_mode: service:gluetun
+    depends_on:
+      - gluetun
+    restart: unless-stopped
+
+  # ----------------------------------------
+  # SERVICES OUTSIDE THE VPN (Direct LAN)
+  # ----------------------------------------
+  jellyfin:
+    image: lscr.io/linuxserver/jellyfin:latest
+    container_name: jellyfin
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+    volumes:
+      - /volume1/data/config/jellyfin:/config
+      - /volume1/data/media:/data/media
+    ports:
+      - 8096:8096
+    devices:
+      - /dev/dri:/dev/dri # Intel N100 Transcoding
+    restart: unless-stopped
+
+  jellyseerr:
+    image: fallenbagel/jellyseerr:latest
+    container_name: jellyseerr
+    environment:
+      - LOG_LEVEL=debug
+    volumes:
+      - /volume1/data/config/jellyseerr:/app/config
+    ports:
+      - 5055:5055
+    restart: unless-stopped
+
+  unmanic:
+    image: josh5/unmanic:latest
+    container_name: unmanic
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+    volumes:
+      - /volume1/data/config/unmanic:/config
+      - /volume1/data/media:/library
+      - /tmp/unmanic:/tmp/unmanic
+    ports:
+      - 8888:8888
+    devices:
+      - /dev/dri:/dev/dri # Intel N100 Transcoding
+    restart: unless-stopped
+
+  # ----------------------------------------
+  # CLOUDFLARE SOLVER (1337x Bypass)
+  # ----------------------------------------
+  byparr:
+    image: ghcr.io/thephaseless/byparr:latest
+    container_name: byparr
+    network_mode: service:gluetun
+
+    restart: unless-stopped
+    depends_on:
+      - gluetun
+
+  # ----------------------------------------
+  # Config Backup
+  # ----------------------------------------
+  duplicati:
+    image: lscr.io/linuxserver/duplicati:latest
+    container_name: duplicati
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - TZ=${TZ:-America/New_York}
+      - SETTINGS_ENCRYPTION_KEY=${DUPLICATI_ENCRYPTION_KEY}
+      - DUPLICATI__WEBSERVICE_PASSWORD=${DUPLICATI_WEBSERVICE_PASSWORD}
+    volumes:
+      - /volume1/data/config/duplicati:/config
+      - /volume1/data/config:/source # The folder we want to back up
+    ports:
+      - 8200:8200
+    restart: unless-stopped

@@ -1,0 +1,15 @@
+# Ignore Environment Variables with secrets
+.env
+
+# Ignore actual media and downloads if mapped locally
+/data
+/media
+/torrents
+
+# Ignore Docker configuration folders (often large and contain DBs)
+config/
+!config/.gitkeep
+
+# OS generated files
+.DS_Store
+Thumbs.db
